@@ -1,0 +1,14 @@
+{
+  "version": "0.0.1",
+  "autoVerify": true,
+  "configurations": [
+    {
+      "name": "Game",
+      "runtimeExecutable": "__EC_NODE_BIN__",
+      "runtimeArgs": ["tools/serve.mjs"],
+      "port": __EC_GAME_PORT__,
+      "autoPort": false,
+      "url": "http://localhost:__EC_GAME_PORT__"
+    }
+  ]
+}

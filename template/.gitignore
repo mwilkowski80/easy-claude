@@ -1,0 +1,15 @@
+# Dependencies and local environments
+node_modules/
+.venv/
+__pycache__/
+
+# Local data and secrets (databases, docker volumes, env files)
+data/
+*.sqlite
+*.db
+.env
+
+# Studio runtime files (browser error log, hook log)
+.studio/
+
+.DS_Store

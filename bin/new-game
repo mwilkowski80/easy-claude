@@ -1,0 +1,195 @@
+#!/bin/bash
+# new-game — create a new kids' game project from the easy-claude template.
+#
+# Usage:
+#   new-game "<game name>"      e.g.  new-game "Kosmiczny Kot"
+#   new-game --help
+#
+# Configuration comes from environment variables (all optional, see env.dist).
+# The kit's .env file — or the file named by ENV_FILE — is loaded first.
+set -euo pipefail
+
+KIT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+TEMPLATE_DIR="$KIT_DIR/template"
+
+usage() {
+  cat <<'EOF'
+Usage: new-game "<game name>"
+
+Creates a new game project for the kids' game studio:
+  - copies the studio template (instructions, safety settings, dev server),
+  - gives the project its own free port,
+  - makes the first save point (git).
+
+Configuration (environment variables, or the kit's .env; see env.dist):
+  EC_GAMES_DIR          where projects are created (default: ~/Gry, or ~/Games for english)
+  EC_KID_LANGUAGE       polish (default) | english
+  EC_PORT_RANGE_START   first port to use for games (default: 41000)
+  EC_PORT_RANGE_END     last port to use for games (default: 41999)
+  ENV_FILE              alternative env file to load instead of the kit's .env
+EOF
+}
+
+log() { printf '%s:%s:new-game:%s\n' "$(date '+%Y-%m-%dT%H:%M:%S')" "$1" "$2" >&2; }
+die() { log ERROR "$1"; exit 1; }
+
+load_env() {
+  if [ -n "${ENV_FILE:-}" ]; then
+    [ -f "$ENV_FILE" ] || die "ENV_FILE=$ENV_FILE does not exist"
+    set -a; . "$ENV_FILE"; set +a
+  elif [ -f "$KIT_DIR/.env" ]; then
+    set -a; . "$KIT_DIR/.env"; set +a
+  fi
+}
+
+check_requirements() {
+  command -v git >/dev/null 2>&1 || die "git is not installed (needed for save points). Install the Xcode Command Line Tools: xcode-select --install"
+  command -v jq >/dev/null 2>&1 || die "jq is not installed (needed by the studio's safety hooks). macOS 15+ ships it as /usr/bin/jq; otherwise: brew install jq"
+  NODE_BIN="$(command -v node 2>/dev/null)" || die "Node.js is not installed (games and the dev server need it). Install Node.js 22+ (e.g. brew install node)"
+  local major
+  major="$("$NODE_BIN" -p 'process.versions.node.split(".")[0]')"
+  [ "$major" -ge 18 ] || die "Node.js $major is too old; install Node.js 22+"
+  [ "$major" -ge 22 ] || log WARNING "Node.js $major works for browser games, but Node.js 22+ is needed for games with a built-in database (node:sqlite)"
+}
+
+configure_language() {
+  case "${EC_KID_LANGUAGE:-polish}" in
+    polish|pl)
+      LANG_SETTING="polish"; LANG_NAME="Polish"; HTML_LANG="pl"
+      STARTER_TEXT="Tu powstanie Twoja gra! Opowiedz Claude'owi, w co chcesz zagrać."
+      AUTOSAVE_LABEL="Autozapis"; START_LABEL="Start"; GIT_AUTHOR="Studio Gier"
+      DEFAULT_GAMES_DIR="$HOME/Gry"
+      ;;
+    english|en)
+      LANG_SETTING="english"; LANG_NAME="English"; HTML_LANG="en"
+      STARTER_TEXT="Your game will appear here! Tell Claude what you want to play."
+      AUTOSAVE_LABEL="Autosave"; START_LABEL="Start"; GIT_AUTHOR="Game Studio"
+      DEFAULT_GAMES_DIR="$HOME/Games"
+      ;;
+    *) die "EC_KID_LANGUAGE must be 'polish' or 'english', got '${EC_KID_LANGUAGE}'" ;;
+  esac
+  GAMES_DIR="${EC_GAMES_DIR:-$DEFAULT_GAMES_DIR}"
+}
+
+validate_name() {
+  # Letters (any language), digits, spaces and a little punctuation. No quotes,
+  # slashes or shell characters: the name is written into several files.
+  perl -CSA -e 'exit($ARGV[0] =~ /\A[\p{L}\p{N} _\-!?.,\x27]{1,60}\z/ ? 0 : 1)' "$1" \
+    || die "Game name may contain letters, digits, spaces and - _ ! ? . , ' (max 60 characters): '$1'"
+}
+
+slugify() {
+  printf '%s' "$1" \
+    | perl -CSD -Mutf8 -pe 'tr/ąćęłńóśźżĄĆĘŁŃÓŚŹŻ/acelnoszzACELNOSZZ/' \
+    | iconv -c -f UTF-8 -t ASCII//TRANSLIT \
+    | tr '[:upper:]' '[:lower:]' \
+    | sed -E 's/[^a-z0-9]+/-/g; s/^-+//; s/-+$//'
+}
+
+is_int() { [[ "$1" =~ ^[0-9]+$ ]]; }
+
+pick_port() {
+  local start="${EC_PORT_RANGE_START:-41000}" end="${EC_PORT_RANGE_END:-41999}"
+  is_int "$start" && is_int "$end" || die "EC_PORT_RANGE_START/END must be integers"
+  [ "$start" -ge 1024 ] && [ "$start" -le "$end" ] && [ $((end + 2000)) -le 65535 ] \
+    || die "Port range $start-$end is invalid (need 1024 <= start <= end <= 63535; each game also reserves port+1000 and port+2000)"
+
+  local used=" " f p
+  shopt -s nullglob
+  for f in "$GAMES_DIR"/*/.claude/launch.json; do
+    used+="$(jq -r '[.configurations[]?.port // empty] | join(" ")' "$f" 2>/dev/null) "
+  done
+  shopt -u nullglob
+
+  for ((p = start; p <= end; p++)); do
+    [[ "$used" == *" $p "* ]] && continue
+    lsof -nP -iTCP:"$p" -sTCP:LISTEN >/dev/null 2>&1 && continue
+    echo "$p"
+    return 0
+  done
+  die "No free port left in $start-$end; set EC_PORT_RANGE_START / EC_PORT_RANGE_END to a free range"
+}
+
+render_template() {
+  local target="$1"
+  export EC_R_PROJECT_NAME="$NAME" EC_R_GAME_PORT="$PORT" \
+    EC_R_DB_PORT="$((PORT + 1000))" EC_R_API_PORT="$((PORT + 2000))" \
+    EC_R_KID_LANGUAGE="$LANG_SETTING" EC_R_KID_LANGUAGE_NAME="$LANG_NAME" EC_R_HTML_LANG="$HTML_LANG" \
+    EC_R_STARTER_HEADLINE="$NAME" EC_R_STARTER_TEXT="$STARTER_TEXT" \
+    EC_R_AUTOSAVE_LABEL="$AUTOSAVE_LABEL" EC_R_NODE_BIN="$NODE_BIN" \
+    EC_R_CREATED_AT="$(date '+%Y-%m-%d')"
+  find "$target" -type f -not -path '*/.git/*' -print0 | xargs -0 perl -pi -e '
+    s/__EC_PROJECT_NAME__/$ENV{EC_R_PROJECT_NAME}/g;
+    s/__EC_GAME_PORT__/$ENV{EC_R_GAME_PORT}/g;
+    s/__EC_DB_PORT__/$ENV{EC_R_DB_PORT}/g;
+    s/__EC_API_PORT__/$ENV{EC_R_API_PORT}/g;
+    s/__EC_KID_LANGUAGE_NAME__/$ENV{EC_R_KID_LANGUAGE_NAME}/g;
+    s/__EC_KID_LANGUAGE__/$ENV{EC_R_KID_LANGUAGE}/g;
+    s/__EC_HTML_LANG__/$ENV{EC_R_HTML_LANG}/g;
+    s/__EC_STARTER_HEADLINE__/$ENV{EC_R_STARTER_HEADLINE}/g;
+    s/__EC_STARTER_TEXT__/$ENV{EC_R_STARTER_TEXT}/g;
+    s/__EC_AUTOSAVE_LABEL__/$ENV{EC_R_AUTOSAVE_LABEL}/g;
+    s/__EC_NODE_BIN__/$ENV{EC_R_NODE_BIN}/g;
+    s/__EC_CREATED_AT__/$ENV{EC_R_CREATED_AT}/g;
+  '
+  local leftovers
+  leftovers="$(grep -rl '__EC_' "$target" --exclude-dir=.git || true)"
+  [ -z "$leftovers" ] || die "Template placeholders left unreplaced in: $leftovers (bug in the kit)"
+}
+
+warn_about_user_instructions() {
+  local cfg="${CLAUDE_CONFIG_DIR:-$HOME/.claude}" found=""
+  [ -s "$cfg/CLAUDE.md" ] && found+=" $cfg/CLAUDE.md"
+  compgen -G "$cfg/rules/*.md" >/dev/null 2>&1 && found+=" $cfg/rules/*.md"
+  if [ -n "$found" ]; then
+    log WARNING "Your own Claude instructions ($found ) load in every project, including this one, and can make Claude talk tech with the kids. Use a separate macOS user (or a clean CLAUDE_CONFIG_DIR) for the kids."
+  fi
+}
+
+main() {
+  case "${1:-}" in
+    -h|--help) usage; exit 0 ;;
+    "") usage >&2; exit 2 ;;
+  esac
+  [ $# -eq 1 ] || die "Expected exactly one argument (the game name in quotes), got $#"
+
+  NAME="$1"
+  load_env
+  check_requirements
+  configure_language
+  validate_name "$NAME"
+
+  local slug target
+  slug="$(slugify "$NAME")"
+  [ -n "$slug" ] || die "Could not make a folder name from '$NAME'; use some letters or digits"
+  target="$GAMES_DIR/$slug"
+  [ ! -e "$target" ] || die "$target already exists; pick another name"
+  [ -d "$TEMPLATE_DIR" ] || die "Template folder not found: $TEMPLATE_DIR"
+
+  mkdir -p "$GAMES_DIR"
+  PORT="$(pick_port)"
+
+  cp -R "$TEMPLATE_DIR/." "$target"
+  render_template "$target"
+  chmod +x "$target"/.claude/hooks/*.sh
+
+  git -C "$target" init -q -b main
+  git -C "$target" config user.name "$GIT_AUTHOR"
+  git -C "$target" config user.email "studio@localhost"
+  git -C "$target" config commit.gpgsign false
+  git -C "$target" add -A
+  git -C "$target" commit -q -m "$START_LABEL: $NAME"
+
+  warn_about_user_instructions
+
+  cat <<EOF
+Created "$NAME" in $target
+  Game address (once Claude starts it): http://localhost:$PORT
+
+Next:
+  Claude desktop app -> Code -> open the folder above, and let the kids talk.
+  Or in a terminal:   cd "$target" && claude
+EOF
+}
+
+main "$@"
