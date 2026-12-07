@@ -18,7 +18,8 @@ The game is served by the studio dev server at http://localhost:__EC_GAME_PORT__
    - In the terminal (CLI): run exactly `node tools/serve.mjs` using the Bash
      tool's run_in_background option (no `nohup`, no `&`, no redirects), wait a
      moment, and check the health URL again. Then try to open it for the
-     child with `open http://localhost:__EC_GAME_PORT__`; the sandbox usually
+     child with `open http://localhost:__EC_GAME_PORT__` (on Windows:
+     `start http://localhost:__EC_GAME_PORT__`); the sandbox usually
      does not allow that, so if it fails, simply give them the link to click
      (do not explain why).
    - If it fails because the port is busy, follow "If something technical

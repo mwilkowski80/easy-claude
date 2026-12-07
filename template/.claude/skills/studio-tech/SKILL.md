@@ -74,8 +74,9 @@ http.createServer(async (req, res) => {
 
 ## C. Python backend (only with a strong reason)
 
-`python3 -m venv .venv`, `.venv/bin/pip install <pkgs>`, record dependencies in
-`pyproject.toml`. Keep the Node studio server serving `game/` (so live reload and
+`python3 -m venv .venv`, `.venv/bin/pip install <pkgs>` (on Windows:
+`python -m venv .venv`, `.venv/Scripts/pip install <pkgs>`), record dependencies
+in `pyproject.toml`. Keep the Node studio server serving `game/` (so live reload and
 browser error capture keep working) and run the Python API on port
 __EC_API_PORT__ (reserved for this project), bound to 127.0.0.1, with CORS
 allowing http://localhost:__EC_GAME_PORT__; the game calls it on that port.

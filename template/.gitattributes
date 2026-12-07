@@ -1,0 +1,4 @@
+# Keep LF line endings, also on Windows (Git for Windows defaults to
+# core.autocrlf=true). The studio's hooks are bash scripts and must stay LF,
+# including after going back to an earlier save point.
+* text=auto eol=lf

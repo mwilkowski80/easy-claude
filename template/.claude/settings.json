@@ -26,12 +26,16 @@
       "Bash(python3 -m venv .venv)",
       "Bash(.venv/bin/python *)",
       "Bash(.venv/bin/pip *)",
+      "Bash(python -m venv .venv)",
+      "Bash(.venv/Scripts/python *)",
+      "Bash(.venv/Scripts/pip *)",
       "Bash(docker compose *)",
       "Bash(curl *localhost*)",
       "Bash(curl *127.0.0.1*)",
       "Bash(lsof *)",
       "Bash(pkill -f tools/serve.mjs)",
-      "Bash(open http://localhost:*)"
+      "Bash(open http://localhost:*)",
+      "Bash(start http://localhost:*)"
     ],
     "deny": [
       "Bash(sudo *)",
@@ -48,6 +52,10 @@
       "Read(~/.aws/**)",
       "Read(~/.gnupg/**)",
       "Read(~/Library/Keychains/**)",
+      "Read(~/AppData/Roaming/Microsoft/Credentials/**)",
+      "Read(~/AppData/Roaming/Microsoft/Protect/**)",
+      "Read(~/AppData/Local/Microsoft/Credentials/**)",
+      "Read(~/AppData/Local/Microsoft/Vault/**)",
       "Edit(~/.claude/**)",
       "Edit(./.claude/settings.json)",
       "Edit(./.claude/settings.local.json)",

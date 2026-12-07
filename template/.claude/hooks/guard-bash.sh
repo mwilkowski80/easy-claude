@@ -53,9 +53,16 @@ check "(npm|pnpm|yarn|bun)[[:space:]]+[^;&|]*(-g|--global)([[:space:]]|$)" "inst
 check "${S}(brew|port|apt|apt-get|gem)[[:space:]]+(install|uninstall|upgrade|tap|update)" "installing system software"
 check "${S}pip3?[[:space:]]+install"                              "installing Python packages globally (use .venv/bin/pip)"
 check "${S}python3?[[:space:]]+-m[[:space:]]+pip[[:space:]]+install" "installing Python packages globally (use .venv/bin/pip)"
-check "${S}rm[[:space:]]+(-[[:alnum:]-]+[[:space:]]+)*[\"']?(/|~|\\\$HOME|\.\.)" "deleting files outside the project"
-check "\.claude/(settings[^[:space:]]*\.json|hooks)"              "changing the studio's safety settings"
+check "${S}rm[[:space:]]+(-[[:alnum:]-]+[[:space:]]+)*[\"']?(/|~|\\\$HOME|\.\.|[A-Za-z]:)" "deleting files outside the project"
+check "\.claude[/\\\\](settings[^[:space:]]*\.json|hooks)"        "changing the studio's safety settings"
 check "~/\.claude|\\\$HOME/\.claude"                              "changing the grown-up's Claude settings"
 check "(\.ssh|\.aws|\.gnupg|Library/Keychains)"                   "reading private keys or passwords"
+
+# Windows (Git Bash). Claude Code has no sandbox on native Windows, so these
+# patterns are the main guard against system changes there.
+check "${S}(powershell|pwsh|cmd)(\.exe)?([[:space:]]|$)"          "running another shell (PowerShell/cmd)"
+check "${S}(reg|schtasks|setx|sc|netsh|bcdedit|icacls|takeown|runas|wmic|cacls|attrib|format|diskpart|vssadmin)(\.exe)?([[:space:]]|$)" "changing system settings"
+check "${S}(winget|choco|scoop|msiexec)(\.exe)?[[:space:]]"       "installing system software"
+check "AppData[/\\\\](Roaming|Local)[/\\\\]Microsoft[/\\\\](Credentials|Protect|Vault)" "reading private keys or passwords"
 
 exit 0

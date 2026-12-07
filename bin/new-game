@@ -33,6 +33,15 @@ EOF
 log() { printf '%s:%s:new-game:%s\n' "$(date '+%Y-%m-%dT%H:%M:%S')" "$1" "$2" >&2; }
 die() { log ERROR "$1"; exit 1; }
 
+# Windows support: the kit runs in Git Bash (bundled with Git for Windows).
+case "$(uname -s)" in
+  MINGW*|MSYS*|CYGWIN*) IS_WINDOWS=1 ;;
+  *) IS_WINDOWS=0 ;;
+esac
+
+# install_hint <macOS hint> <Windows hint>
+install_hint() { if [ "$IS_WINDOWS" = 1 ]; then printf '%s' "$2"; else printf '%s' "$1"; fi; }
+
 load_env() {
   if [ -n "${ENV_FILE:-}" ]; then
     [ -f "$ENV_FILE" ] || die "ENV_FILE=$ENV_FILE does not exist"
@@ -43,13 +52,42 @@ load_env() {
 }
 
 check_requirements() {
-  command -v git >/dev/null 2>&1 || die "git is not installed (needed for save points). Install the Xcode Command Line Tools: xcode-select --install"
-  command -v jq >/dev/null 2>&1 || die "jq is not installed (needed by the studio's safety hooks). macOS 15+ ships it as /usr/bin/jq; otherwise: brew install jq"
-  NODE_BIN="$(command -v node 2>/dev/null)" || die "Node.js is not installed (games and the dev server need it). Install Node.js 22+ (e.g. brew install node)"
+  command -v git >/dev/null 2>&1 || die "git is not installed (needed for save points). $(install_hint \
+    "Install the Xcode Command Line Tools: xcode-select --install" \
+    "Install Git for Windows: winget install --id Git.Git -e")"
+  command -v jq >/dev/null 2>&1 || die "jq is not installed (needed by the studio's safety hooks). $(install_hint \
+    "macOS 15+ ships it as /usr/bin/jq; otherwise: brew install jq" \
+    "Install it: winget install --id jqlang.jq -e (or put jq.exe from github.com/jqlang/jq/releases in a folder on PATH)")"
+  NODE_BIN="$(command -v node 2>/dev/null)" || die "Node.js is not installed (games and the dev server need it). Install Node.js 22+ ($(install_hint \
+    "e.g. brew install node" "e.g. winget install --id OpenJS.NodeJS.LTS -e")"
   local major
   major="$("$NODE_BIN" -p 'process.versions.node.split(".")[0]')"
   [ "$major" -ge 18 ] || die "Node.js $major is too old; install Node.js 22+"
   [ "$major" -ge 22 ] || log WARNING "Node.js $major works for browser games, but Node.js 22+ is needed for games with a built-in database (node:sqlite)"
+  if [ "$IS_WINDOWS" = 1 ]; then
+    # The desktop app starts the "Game" dev server itself, so launch.json needs
+    # a native Windows path (C:\...\node.exe), not a Git Bash one (/c/...).
+    NODE_BIN="$(cygpath -w "$NODE_BIN")"
+    case "$NODE_BIN" in *.exe|*.EXE) ;; *) NODE_BIN="$NODE_BIN.exe" ;; esac
+  fi
+}
+
+# Path of node for .claude/launch.json, escaped for a JSON string.
+node_bin_json() { printf '%s' "$NODE_BIN" | sed 's/\\/\\\\/g'; }
+
+# port_in_use <port>: true when something listens on 127.0.0.1:<port>.
+# Uses lsof where available (macOS), otherwise asks Node (Git Bash on Windows
+# has no lsof).
+port_in_use() {
+  if command -v lsof >/dev/null 2>&1; then
+    lsof -nP -iTCP:"$1" -sTCP:LISTEN >/dev/null 2>&1
+  else
+    ! node -e '
+      const s = require("net").createServer();
+      s.once("error", () => process.exit(1));
+      s.listen(Number(process.argv[1]), "127.0.0.1", () => s.close(() => process.exit(0)));
+    ' "$1" >/dev/null 2>&1
+  fi
 }
 
 configure_language() {
@@ -103,7 +141,7 @@ pick_port() {
 
   for ((p = start; p <= end; p++)); do
     [[ "$used" == *" $p "* ]] && continue
-    lsof -nP -iTCP:"$p" -sTCP:LISTEN >/dev/null 2>&1 && continue
+    port_in_use "$p" && continue
     echo "$p"
     return 0
   done
@@ -116,7 +154,7 @@ render_template() {
     EC_R_DB_PORT="$((PORT + 1000))" EC_R_API_PORT="$((PORT + 2000))" \
     EC_R_KID_LANGUAGE="$LANG_SETTING" EC_R_KID_LANGUAGE_NAME="$LANG_NAME" EC_R_HTML_LANG="$HTML_LANG" \
     EC_R_STARTER_HEADLINE="$NAME" EC_R_STARTER_TEXT="$STARTER_TEXT" \
-    EC_R_AUTOSAVE_LABEL="$AUTOSAVE_LABEL" EC_R_NODE_BIN="$NODE_BIN" \
+    EC_R_AUTOSAVE_LABEL="$AUTOSAVE_LABEL" EC_R_NODE_BIN="$(node_bin_json)" \
     EC_R_CREATED_AT="$(date '+%Y-%m-%d')"
   find "$target" -type f -not -path '*/.git/*' -print0 | xargs -0 perl -pi -e '
     s/__EC_PROJECT_NAME__/$ENV{EC_R_PROJECT_NAME}/g;
@@ -142,8 +180,13 @@ warn_about_user_instructions() {
   [ -s "$cfg/CLAUDE.md" ] && found+=" $cfg/CLAUDE.md"
   compgen -G "$cfg/rules/*.md" >/dev/null 2>&1 && found+=" $cfg/rules/*.md"
   if [ -n "$found" ]; then
-    log WARNING "Your own Claude instructions ($found ) load in every project, including this one, and can make Claude talk tech with the kids. Use a separate macOS user (or a clean CLAUDE_CONFIG_DIR) for the kids."
+    log WARNING "Your own Claude instructions ($found ) load in every project, including this one, and can make Claude talk tech with the kids. Use a separate $(install_hint macOS Windows) user (or a clean CLAUDE_CONFIG_DIR) for the kids."
   fi
+}
+
+warn_about_windows_sandbox() {
+  [ "$IS_WINDOWS" = 1 ] || return 0
+  log WARNING "Claude Code's sandbox does not run on native Windows: shell commands are NOT limited to the game folder or to package registries. Only the permission rules and the studio's guard hook protect the computer. Use a separate, non-admin Windows user for the kids, or run Claude Code in WSL2 for the full sandbox (see README)."
 }
 
 main() {
@@ -181,6 +224,7 @@ main() {
   git -C "$target" commit -q -m "$START_LABEL: $NAME"
 
   warn_about_user_instructions
+  warn_about_windows_sandbox
 
   cat <<EOF
 Created "$NAME" in $target

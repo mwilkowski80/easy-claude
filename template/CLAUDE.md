@@ -64,6 +64,8 @@ the game truly needs it.
 
 Python is allowed only with a strong reason; then always in a local `.venv`
 (`python3 -m venv .venv`, `.venv/bin/pip install ...`), never global pip.
+On Windows the interpreter is `python` and the venv tools live in
+`.venv/Scripts/` (`python -m venv .venv`, `.venv/Scripts/pip install ...`).
 
 ## Working loop
 

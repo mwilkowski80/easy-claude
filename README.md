@@ -25,6 +25,39 @@ Design and rationale: [docs/2026-12-06-plan-kids-game-studio.md](docs/2026-12-06
 5. Optional: **Docker Desktop**, only if a game ever needs a database server.
    Games use browser storage or SQLite by default.
 
+### Windows
+
+The kit also runs on Windows 10/11, in **Git Bash** (comes with Git for
+Windows; Claude Code uses it too). One-time setup in PowerShell:
+
+```powershell
+winget install --id Git.Git -e
+winget install --id OpenJS.NodeJS.LTS -e
+winget install --id jqlang.jq -e
+```
+
+If winget fails, use the installers from git-scm.com and nodejs.org, and put
+`jq.exe` (`jq-windows-amd64.exe` from github.com/jqlang/jq/releases, renamed)
+in a folder on your `PATH`. Then create games from Git Bash, or from
+PowerShell:
+
+```powershell
+& "C:\Program Files\Git\bin\bash.exe" -l bin/new-game "Kosmiczny Kot"
+```
+
+Games go to `%USERPROFILE%\Gry` by default.
+
+**Important difference: no sandbox on native Windows.** Claude Code's sandbox
+runs only on macOS, Linux and WSL2. On native Windows, shell commands are not
+limited to the game folder or to package registries. The permission rules and
+the studio's guard hook (which also blocks PowerShell/cmd, registry, scheduled
+tasks, winget and deletes by drive letter) still apply, but they are
+pattern-based. So on Windows:
+
+- a **separate, non-admin Windows user** for the kids matters even more;
+- for the full sandbox, run Claude Code inside **WSL2** and create the games
+  there (the macOS/Linux instructions apply).
+
 ## Create a game
 
 ```bash
@@ -75,7 +108,9 @@ Then:
   - Pattern-based guards can be bypassed by unusual shell tricks.
   - Conversations go to Anthropic under your account.
 
-  A separate non-admin macOS user is the main mitigation.
+  - On native Windows there is no sandbox at all (see "Windows" above).
+
+  A separate non-admin macOS (or Windows) user is the main mitigation.
 
 ## Troubleshooting
 
